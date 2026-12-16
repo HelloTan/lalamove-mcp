@@ -32,6 +32,19 @@ Dua jalur dalam satu server:
 | 🌐 **Browser** | Login manual sekali di profil Chrome persisten, lalu MCP menyetir [web.lalamove.com](https://web.lalamove.com) | Akun personal/bisnis biasa, tanpa daftar Mitra API |
 | 🔌 **API resmi v3** | REST API + webhook dari Partner Portal | Akun Mitra API dengan saldo wallet |
 
+## 💬 Contoh nyata: order dari chat
+
+Kirim titik penerima, agent menyimpan kontaknya, lalu order dibuat dengan
+default **Motor Prioritas, bayar di pengirim** — draf titik dan total
+ditampilkan dulu untuk dicek sebelum order dikirim, dan link pelacakannya
+langsung balik ke chat.
+
+<div align="center">
+
+<img src="assets/chat-order.jpg" alt="Contoh order Lalamove lewat chat: titik penerima disimpan, default Motor Prioritas bayar di pengirim" width="420" />
+
+</div>
+
 ## ✨ Fitur
 
 - 📦 **Order satu atau banyak tujuan** — satu titik jemput, sampai 19 tujuan antar
@@ -58,7 +71,7 @@ Dua jalur dalam satu server:
 Syarat: Node.js 18+ dan Google Chrome terpasang.
 
 ```bash
-git clone https://github.com/<username>/lalamove-mcp.git
+git clone https://github.com/HelloTan/lalamove-mcp.git
 cd lalamove-mcp
 npm install
 npm test          # uji pengaman alamat + smoke test MCP (mode mock)
