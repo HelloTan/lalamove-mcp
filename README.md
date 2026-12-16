@@ -25,6 +25,14 @@ Server MCP + hub WebSocket untuk [Lalamove](https://www.lalamove.com), supaya AI
 (Claude, Cursor, atau client MCP lain) bisa mengecek harga, membuat order, memantau
 driver, dan mengambil link pelacakan — tanpa buka aplikasi.
 
+> Saya membuat ini karena saya sendiri menggunakannya setiap hari. Harapannya,
+> proyek ini mempermudah masyarakat Indonesia — khususnya di kota-kota besar —
+> membiarkan AI mereka jadi lebih canggih lagi dalam memesan kurir: cukup kirim
+> titik jemput dan antar lewat chat, sisanya biar agent yang mengurus.
+> Ke depan, fitur pembayaran QRIS-nya akan terus kami perbarui.
+>
+> — *HelloTan*
+
 Dua jalur dalam satu server:
 
 | Mode | Cara kerja | Cocok untuk |
