@@ -63,8 +63,9 @@ langsung balik ke chat.
 - 🛡️ **Pengaman titik** — saran alamat yang menunjuk daerah lain yang tidak diminta
   ditolak dan tidak diklik; ulasan pesanan dicek silang sebelum `confirm=true`.
   Lebih baik draf berhenti daripada order terkirim salah titik
-- 💸 **Tunai di pengirim atau QRIS** — QRIS yang tidak benar-benar terpilih
-  memblokir pengiriman, order tidak akan terkirim dengan metode bayar yang salah
+- 💸 **Tunai di pengirim atau QRIS** — metode dipilih dan diverifikasi di
+  halaman ulasan; saldo Dompet yang kurang memblokir pengiriman, order tidak
+  akan terkirim dengan metode bayar yang salah
 - 🔗 **Link pelacakan otomatis** — diambil dari tombol *Salin Tautan Pelacakan*
   setelah order terkirim
 - 📍 **Status live + screenshot** — panel detail order dan posisi driver
@@ -131,6 +132,31 @@ login pakai email + password itu. Akunnya tetap akun yang sama.
 `confirm: false` berhenti di draf ringkasan harga. Setelah pengguna menyetujui
 titik dan totalnya, panggil lagi dengan `confirm: true`.
 
+### Bayar QRIS
+
+Di web Lalamove, QRIS **bukan** opsi bayar order langsung. Menu pembayaran di
+halaman ulasan hanya berisi **Dompet** (saldo) dan **Uang tunai**; QRIS adalah
+metode **top-up saldo Dompet** (Dompet saya → Top Up → Pembayaran Online:
+QRIS, Transfer Bank, OVO, Kartu Kredit/Debit). Jadi alurnya dua langkah:
+
+1. **Top-up via QRIS** — tool `lalamove_web_wallet_topup_qris`. Draf dulu
+   (`confirm: false`) untuk verifikasi nominal dan ketersediaan QRIS, lalu
+   `confirm: true` setelah pengguna menyetujui nominal persisnya: kode QR
+   disimpan sebagai screenshot (`qrScreenshot`) untuk dipindai pengguna.
+   Nominal preset: Rp50.000, Rp250.000, Rp500.000, Rp1.000.000,
+   Rp5.000.000, Rp10.000.000.
+2. **Order bayar Dompet** — `lalamove_web_place_order` dengan
+   `paymentMethod: "qris"`: MCP memilih Dompet di menu pembayaran halaman
+   ulasan dan memverifikasinya tampil sebagai metode aktif. Hasil draf
+   melaporkan `payment.walletBalance`, `payment.total`, dan
+   `payment.shortfall`; bila saldo kurang, `confirm: true` diblokir sampai
+   top-up selesai.
+
+Status uji (17 Des 2026): draf live terverifikasi — Dompet terpilih di
+halaman ulasan, total dan kekurangan saldo terbaca benar, dan draf top-up
+memastikan QRIS tersedia di Pembayaran Online. Pembayaran QRIS beneran
+(memindai kode QR) tetap dilakukan pengguna sendiri.
+
 ## 🧰 Tools
 
 ### Mode browser (web.lalamove.com)
@@ -139,7 +165,8 @@ titik dan totalnya, panggil lagi dengan `confirm: true`.
 | --- | --- |
 | `lalamove_web_login_status` | Cek sesi login di profil persisten |
 | `lalamove_web_orders` | Daftar order terbaru |
-| `lalamove_web_place_order` | Draf/kirim order, satu atau banyak tujuan, kontak, catatan, tunai/QRIS |
+| `lalamove_web_place_order` | Draf/kirim order, satu atau banyak tujuan, kontak, catatan, tunai/QRIS (Dompet) |
+| `lalamove_web_wallet_topup_qris` | Draf/buat top-up saldo Dompet via QRIS, screenshot kode QR |
 | `lalamove_web_order_status` | Status live satu order + link pelacakan + screenshot |
 | `lalamove_web_driver_chat` | Kirim pesan ke chat driver |
 
