@@ -154,8 +154,26 @@ export class LalamoveWeb {
     }
     return false;
   }
-  // Teks pendek yang terlihat dan berbau pembayaran, buat diagnosis bila
-  // opsi yang dicari tidak ketemu (label aslinya jadi ketahuan dari hasil).
+  async clickExactText(page, label) {
+    const els = page.getByText(label, { exact: true });
+    const n = Math.min(await els.count().catch(() => 0), 12);
+    for (let i = 0; i < n; i++) {
+      const el = els.nth(i);
+      if (await el.isVisible().catch(() => false)) {
+        await el.scrollIntoViewIfNeeded().catch(() => {});
+        const clicked = await el.click({ timeout: 5000 }).then(() => true).catch(() => false);
+        if (clicked) return true;
+      }
+    }
+    return false;
+  }
+  // "Rp43.742" -> 43742; null bila tidak ketemu.
+  parseRupiah(text) {
+    const m = String(text || '').match(/Rp\s?([\d.]+)/);
+    return m ? Number(m[1].replace(/\./g, '')) : null;
+  }
+  // Teks pendek terlihat berbau pembayaran, buat diagnosis bila opsi
+  // yang dicari tidak ketemu (label aslinya jadi ketahuan dari hasil).
   async paymentCandidates(page) {
     return page.evaluate(() => {
       const seen = new Set(); const out = [];
@@ -171,46 +189,131 @@ export class LalamoveWeb {
       return out;
     }).catch(() => []);
   }
+  // Pilih metode pembayaran di halaman ULASAN (confirmation), bukan di
+  // halaman order: di sana bagian "Pembayaran" menampilkan metode aktif
+  // (default "Uang tunai") + tombol "Perubahan" yang membuka menu berisi
+  // persis dua opsi: "Dompet" (saldo, dengan nominalnya) dan "Uang tunai"
+  // (terverifikasi live di VPS 17 Des 2026). QRIS tidak ada sebagai opsi
+  // bayar order langsung; QRIS adalah metode TOP-UP Dompet (Dompet saya >
+  // Top Up > Pembayaran Online: QRIS/Transfer Bank/OVO/kartu). Jadi
+  // paymentMethod "qris" berarti: bayar order pakai Dompet yang saldonya
+  // diisi via QRIS (tool lalamove_web_wallet_topup_qris). Bila suatu saat
+  // opsi QRIS langsung muncul di menu, opsi itu yang dipilih.
+  // Hasil qris: { selected, label:'Dompet'|'QRIS', walletBalance, total,
+  // shortfall, needsTopup } — shortfall>0 memblokir confirm.
   async selectPayment(method = 'cash') {
     const page = await this.ensure();
-    const labels = method === 'qris'
-      ? ['QRIS', 'QR Code', 'E-wallet', 'E-Wallet', 'Dompet digital']
-      : ['Tunai dibayar pengirim', 'Dibayar oleh pengirim', 'Dibayar pengirim',
-         'Bayar di pengirim', 'Cash on pickup', 'Cash', 'Tunai', 'Bayar tunai'];
-    // Bagian pembayaran sering baru dirender setelah harga keluar dan
-    // posisinya di bawah lipatan: gulir bertahap sambil menunggu teksnya.
-    for (let i = 0; i < 6; i++) {
-      const t = await this.text(8000);
-      if (/pembayaran|payment|tunai|cash|qris/i.test(t)) break;
-      await page.evaluate(() => window.scrollBy(0, 600)).catch(() => {});
-      await page.waitForTimeout(1500);
+    const reviewText = await this.text(16000);
+    const total = this.parseRupiah((reviewText.match(/Total\s*\n?(Rp[\d.]+)/) || [])[1]);
+    const activeNow = () => this.text(16000).then(t =>
+      (t.match(/Pembayaran\s*\n([^\n]+)/) || [])[1]?.trim() || null);
+    // Buka menu metode pembayaran dari tombol "Perubahan".
+    let menuOpen = false;
+    if (await this.clickExactText(page, 'Perubahan')) {
+      await page.waitForTimeout(2500);
+      menuOpen = /Metode pembayaran/.test(await this.text(16000));
     }
-    // Buka pemilih metode pembayaran dulu bila ada yang terlihat.
-    for (const opener of ['Payment method', 'Metode pembayaran', 'Pembayaran', 'Payment']) {
-      if (await this.clickVisibleText(page, opener)) { await page.waitForTimeout(1200); break; }
-    }
-    for (const label of labels) {
-      if (await this.clickVisibleText(page, label)) {
-        await page.waitForTimeout(1500);
-        // "E-wallet"/"Dompet digital" biasanya kategori, bukan QRIS-nya sendiri:
-        // setelah dibuka, QRIS masih harus ketemu dan diklik sebelum dianggap terpilih.
-        if (method === 'qris' && !/qris|qr code/i.test(label)) {
-          for (const qrLabel of ['QRIS', 'QR Code']) {
-            if (await this.clickVisibleText(page, qrLabel)) {
-              await page.waitForTimeout(1500);
-              return { method, selected: true, label: qrLabel, via: label };
-            }
-          }
-          return { method, selected: false, label: null, via: label, candidates: await this.paymentCandidates(page) };
-        }
-        return { method, selected: true, label };
+    if (!menuOpen) {
+      const active = await activeNow();
+      if (method === 'cash' && /tunai|cash/i.test(active || '')) {
+        return { method, selected: true, label: active, total, verified: 'review' };
       }
+      return { method, selected: false, label: null, total, active,
+        candidates: await this.paymentCandidates(page) };
     }
-    // Keputusan pengguna 16 Des 2026: tunai adalah default di halaman order,
-    // jadi bila opsi tunai tidak tampil untuk diklik, anggap sudah terpilih
-    // sebagai default. QRIS tetap wajib ketemu dan diklik beneran.
-    if (method === 'cash') return { method, selected: true, label: 'Tunai (default)' };
-    return { method, selected: false, label: null, candidates: await this.paymentCandidates(page) };
+    const menuText = await this.text(16000);
+    if (method === 'qris') {
+      // QRIS langsung, bila Lalamove menampilkannya suatu saat.
+      if (await this.clickExactText(page, 'QRIS')) {
+        await page.waitForTimeout(2000);
+        const active = await activeNow();
+        return { method, selected: /qris/i.test(active || ''), label: 'QRIS',
+          qrisDirect: true, total, active, verified: 'review' };
+      }
+      const walletBalance = this.parseRupiah(
+        (menuText.match(/Dompet\s*\n(Rp[\d.]+)/) || [])[1]);
+      // Klik persis "Dompet" di menu — BUKAN "Dompet saya" di navigasi atas.
+      if (!(await this.clickExactText(page, 'Dompet'))) {
+        return { method, selected: false, label: null, total, walletBalance,
+          candidates: await this.paymentCandidates(page) };
+      }
+      await page.waitForTimeout(2500);
+      const active = await activeNow();
+      const shortfall = (total != null && walletBalance != null)
+        ? Math.max(total - walletBalance, 0) : null;
+      return { method, selected: /^dompet$/i.test(active || ''), label: 'Dompet',
+        qrisDirect: false, via: 'Dompet (saldo top-up QRIS)',
+        walletBalance, total, shortfall, needsTopup: shortfall == null ? null : shortfall > 0,
+        active, verified: 'review' };
+    }
+    // Tunai: klik persis "Uang tunai" di menu lalu verifikasi di ulasan.
+    if (await this.clickExactText(page, 'Uang tunai')) {
+      await page.waitForTimeout(2500);
+      const active = await activeNow();
+      return { method, selected: /tunai|cash/i.test(active || ''), label: active,
+        total, verified: 'review' };
+    }
+    const active = await activeNow();
+    return { method, selected: /tunai|cash/i.test(active || ''), label: active,
+      total, verified: 'review' };
+  }
+  // Top-up saldo Dompet via QRIS. Draf (confirm=false): buka modal Top-up,
+  // pilih nominal preset, Lanjut, dan verifikasi metode "Pembayaran Online"
+  // menyebut QRIS — berhenti di situ, tidak membuat pembayaran.
+  // confirm=true: lanjut klik Pembayaran Online > Top up, pilih QRIS di
+  // halaman pembayaran, dan simpan screenshot kode QR-nya untuk dipindai
+  // pengguna. Hanya boleh setelah pengguna menyetujui nominal persisnya.
+  async walletTopupQris({ amount = 50000, confirm = false } = {}) {
+    const presets = [50000, 250000, 500000, 1000000, 5000000, 10000000];
+    if (!presets.includes(amount)) {
+      return { stage: 'blocked', amount,
+        reason: `Nominal top-up harus salah satu preset Lalamove: ${presets.join(', ')}.` };
+    }
+    const page = await this.goto(BASE + '/wallet/balance-history?type=prepaid&page=1&max=10#modal=topup');
+    await page.waitForTimeout(4000);
+    const balanceBefore = this.parseRupiah(
+      ((await this.text(8000)).match(/Saldo dompet bisnis\s*\n(Rp[\d.]+)/) || [])[1]);
+    const label = 'Rp' + amount.toLocaleString('id-ID');
+    const amt = page.getByText(label, { exact: true }).last();
+    if (!(await amt.count().catch(() => 0))) {
+      return { stage: 'blocked', amount, balanceBefore,
+        reason: `Nominal ${label} tidak ketemu di modal Top-up.`,
+        excerpt: (await this.text(8000)).slice(-1200) };
+    }
+    await amt.click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(1200);
+    await page.getByText('Lanjut', { exact: true }).last()
+      .click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(4500);
+    const methods = await this.text(16000);
+    const qrisAvailable = /Pembayaran Online/.test(methods) && /QRIS/.test(methods);
+    const dir = path.join(PROJECT_DIR, 'qris');
+    fs.mkdirSync(dir, { recursive: true });
+    const shotFile = path.join(dir, `topup-${confirm ? 'qr' : 'methods'}-${Date.now()}.png`);
+    await page.screenshot({ path: shotFile }).catch(() => {});
+    if (!confirm) {
+      return { stage: 'draft', amount, balanceBefore, qrisAvailable,
+        screenshot: fs.existsSync(shotFile) ? shotFile : null,
+        excerpt: methods.slice(-800) };
+    }
+    if (!qrisAvailable) {
+      return { stage: 'blocked', amount, balanceBefore, qrisAvailable,
+        reason: 'Metode Pembayaran Online/QRIS tidak tampil, top-up tidak dilanjutkan.',
+        screenshot: fs.existsSync(shotFile) ? shotFile : null };
+    }
+    await this.clickExactText(page, 'Pembayaran Online');
+    await page.waitForTimeout(1500);
+    await page.getByText('Top up', { exact: true }).last()
+      .click({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(7000);
+    // Halaman pembayaran: pilih QRIS bila ditampilkan sebagai opsi.
+    for (const l of ['QRIS', 'QR Code']) {
+      if (await this.clickExactText(page, l)) { await page.waitForTimeout(4000); break; }
+    }
+    const qr = await this.captureQris();
+    const t = await this.text(12000);
+    return { stage: 'awaiting_payment', amount, balanceBefore, qrisAvailable,
+      qrScreenshot: qr.qrScreenshot, url: page.url(), excerpt: t.slice(-2000) };
   }
   // Setelah order QRIS dikirim, halaman biasanya menampilkan kode QR untuk
   // dipindai. Simpan screenshot-nya dan ambil teks nominal/batas waktunya.
@@ -332,10 +435,9 @@ export class LalamoveWeb {
     await page.locator('[role="option"]').filter({ hasText: 'Motor' }).first()
       .click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(4000);
-    console.error('[placeOrder] pilih bayar');
-    const payment = await this.selectPayment(paymentMethod);
-    const before = await this.text(12000);
     // Layanan Prioritas (default pengguna), lalu Lanjut ke ulasan pesanan.
+    // Metode pembayaran dipilih DI halaman ulasan (menu "Perubahan"),
+    // bukan di halaman order — di halaman order tidak ada pemilihnya.
     await page.evaluate(() => {
       const el = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && e.textContent.trim() === 'Prioritas');
       let x = el;
@@ -344,6 +446,9 @@ export class LalamoveWeb {
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: /Lanjut/ }).first().click({ timeout: 10000 }).catch(() => {});
     await page.waitForTimeout(4000);
+    console.error('[placeOrder] pilih bayar di ulasan');
+    const payment = await this.selectPayment(paymentMethod);
+    const before = await this.text(12000);
     // Halaman ulasan: catatan untuk driver + nomor ponsel kontak order.
     let note = { filled: false, skipped: !driverNote };
     if (driverNote) {
@@ -380,6 +485,7 @@ export class LalamoveWeb {
     // bukan titik yang diminta (alamat tersimpan kota lain).
     const conflicts = placeConflicts(review, [pickupAddress, ...stops.map(s => s.address)]);
     const detail = {
+      total: payment.total ?? this.parseRupiah((review.match(/Total\s*\n?(Rp[\d.]+)/) || [])[1]),
       filledPickup: a.filled, filledDropoff: allDropoffsFilled,
       pickup: a, dropoff: b, dropoffs: dropoffResults, placeConflicts: conflicts,
       senderContact, recipientContact, driverNote: note,
@@ -397,10 +503,12 @@ export class LalamoveWeb {
         : driverNote && !note.filled
           ? `Catatan driver gagal terisi (${note.reason || 'tidak diketahui'}), order tidak dikirim.`
           : null;
-    if (!a.filled || !allDropoffsFilled || conflicts.length || !payment.selected || contactProblem) {
+    if (!a.filled || !allDropoffsFilled || conflicts.length || !payment.selected || payment.needsTopup || contactProblem) {
       return {
         stage: 'blocked', ...detail, payment, url: page.url(),
-        reason: contactProblem || (!payment.selected
+        reason: contactProblem || (payment.needsTopup
+          ? `Saldo Dompet Rp${(payment.walletBalance ?? 0).toLocaleString('id-ID')} kurang Rp${payment.shortfall.toLocaleString('id-ID')} dari total Rp${payment.total.toLocaleString('id-ID')}; top-up dulu via QRIS (lalamove_web_wallet_topup_qris), order tidak dikirim.`
+          : !payment.selected
           ? `Metode bayar ${paymentMethod} tidak ketemu/terpilih di halaman, order tidak dikirim.`
           : conflicts.length
             ? `Ulasan pesanan menyebut daerah yang tidak diminta (${conflicts.join(', ')}), titik terkunci diduga salah, order tidak dikirim.`
@@ -417,7 +525,7 @@ export class LalamoveWeb {
     let share = after.match(/https?:\/\/\S*(share|track)\S*/i)?.[0] || null;
     if (!share) share = await this.grabShareLink().catch(() => null);
     const result = { stage: 'submitted', ...detail, payment, url: page.url(), shareLink: share, excerpt: after.slice(-3500) };
-    if (paymentMethod === 'qris') Object.assign(result, await this.captureQris());
+    if (paymentMethod === 'qris' && payment.qrisDirect) Object.assign(result, await this.captureQris());
     return result;
   }
   // Klik "Salin Tautan Pelacakan" di panel detail order lalu baca
