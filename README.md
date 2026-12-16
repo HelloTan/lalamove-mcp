@@ -29,7 +29,7 @@ driver, dan mengambil link pelacakan — tanpa buka aplikasi.
 > proyek ini mempermudah masyarakat Indonesia — khususnya di kota-kota besar —
 > membiarkan AI mereka jadi lebih canggih lagi dalam memesan kurir: cukup kirim
 > titik jemput dan antar lewat chat, sisanya biar agent yang mengurus.
-> Ke depan, fitur pembayaran QRIS-nya akan terus kami perbarui.
+> Ke depan, fitur pembayaran QRIS-nya akan terus saya perbarui.
 >
 > — *HelloTan*
 
