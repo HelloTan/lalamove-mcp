@@ -1,0 +1,28 @@
+{
+  "name": "lalamove-mcp",
+  "version": "0.1.0",
+  "description": "MCP server + WebSocket hub untuk Lalamove: order satu/banyak tujuan, kontak, chat driver, status live (mode browser web.lalamove.com + API resmi v3). Created by Tanysz.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "login": "node src/login.mjs",
+    "test": "node test/address.mjs && node test/smoke.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "lalamove",
+    "delivery",
+    "automation",
+    "playwright"
+  ],
+  "author": "Tanysz",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright-core": "^1.66.0",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
+  }
+}
