@@ -1,5 +1,5 @@
 import { chromium } from 'playwright-core';
-import { pickSuggestion, placeConflicts } from './address.js';
+import { pickSuggestion, placeConflicts, parseCoordinates, coordinateQuery } from './address.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,11 +79,11 @@ export class LalamoveWeb {
   // "Lokasi penjemputan" / "Lokasi pengantaran" (terverifikasi di VPS
   // 16 Des 2026). Ketik alamat, lalu klik saran yang paling cocok.
   // Saran yang menyebut daerah lain yang tidak diminta (mis. alamat
-  // tersimpan bernama mirip di kota lain) ditolak dan tidak diklik:
-  // lebih baik draf berhenti
+  // tersimpan "Jaya Bersama" di Kosambi, Tangerang untuk jemput di
+  // Tambun, Bekasi) ditolak dan tidak diklik: lebih baik draf berhenti
   // dengan daftar kandidat daripada order terkirim salah titik.
   // Hasil: { filled, picked, candidates, reason }.
-  async fillAddress(placeholderHints, value) {
+  async fillAddress(placeholderHints, value, coordinates) {
     const page = await this.ensure();
     const isPickup = placeholderHints.some(h => /pick|jemput|dari|from/i.test(h));
     const ph = isPickup ? 'Lokasi penjemputan' : 'Lokasi pengantaran';
@@ -91,24 +91,56 @@ export class LalamoveWeb {
     if (!(await box.count().catch(() => 0))) {
       return { filled: false, picked: null, candidates: [], reason: `Kolom ${ph} tidak ketemu di halaman.` };
     }
-    await box.click({ timeout: 8000 }).catch(() => {});
-    await page.keyboard.press('Control+A').catch(() => {});
-    await page.keyboard.press('Backspace').catch(() => {});
-    await page.keyboard.type(value, { delay: 40 });
-    await page.waitForTimeout(3500);
-    // Saran alamat adalah <li> berisi alamat lengkap. Ambil teks + posisi
-    // persisnya, supaya kliknya mengenai elemen yang dinilai, bukan elemen
-    // pertama yang kebetulan berbagi awalan teks yang sama.
-    const items = await page.evaluate(() =>
-      [...document.querySelectorAll('li')]
-        .map((e, index) => ({ index, text: (e.innerText || '').trim() }))
-        .filter(x => x.text.length > 25 && /indonesia/i.test(x.text))
-    ).catch(() => []);
-    const { ok, best, ranked } = pickSuggestion(value, items.map(x => x.text));
-    const candidates = ranked.map(r => ({
-      text: r.suggestion.slice(0, 160), score: r.score,
-      matched: r.matched, conflicts: r.conflicts,
-    }));
+    const coords = parseCoordinates(coordinates);
+    // Ketik satu query, kumpulkan saran <li> beserta atribut datanya
+    // (kalau Lalamove menaruh lat/lng di atribut, itu ikut terekam buat
+    // verifikasi jarak; teks saja tidak membuktikan titiknya persis).
+    const search = async (query) => {
+      await box.click({ timeout: 8000 }).catch(() => {});
+      await page.keyboard.press('Control+A').catch(() => {});
+      await page.keyboard.press('Backspace').catch(() => {});
+      await page.keyboard.type(query, { delay: 40 });
+      await page.waitForTimeout(3500);
+      return page.evaluate(() =>
+        [...document.querySelectorAll('li')]
+          .map((e, index) => ({
+            index,
+            text: (e.innerText || '').trim(),
+            data: Object.fromEntries([...e.attributes]
+              .filter(a => /^data-|lat|lng|lon/i.test(a.name))
+              .map(a => [a.name, a.value.slice(0, 120)])),
+          }))
+          .filter(x => x.text.length > 25 && /indonesia/i.test(x.text))
+      ).catch(() => []);
+    };
+    const judge = (items) => {
+      const { ok, best, ranked } = pickSuggestion(value, items.map(x => x.text));
+      return { ok, best, candidates: ranked.map(r => ({
+        text: r.suggestion.slice(0, 160), score: r.score,
+        matched: r.matched, conflicts: r.conflicts,
+        data: items.find(x => x.text === r.suggestion)?.data || {},
+      })) };
+    };
+    // Koordinat share location adalah patokan: cari pakai koordinatnya
+    // dulu. Saran hasil pencarian koordinat yang juga cocok dengan alamat
+    // yang diminta = titik terverifikasi koordinat. Kalau tidak ada,
+    // jatuh ke pencarian alamat teks, tapi hasilnya ditandai belum
+    // terverifikasi koordinat dan confirm diblokir (lihat placeOrder),
+    // supaya titik hasil tebak alamat tidak terkirim diam-diam.
+    let items = [], judged = null, coordinateVerified = false, coordinateCandidates = [];
+    if (coords) {
+      items = await search(coordinateQuery(coords));
+      judged = judge(items);
+      coordinateCandidates = judged.candidates;
+      console.error(`[fillAddress] ${ph} koordinat ${coordinateQuery(coords)} kandidat:`,
+        JSON.stringify(coordinateCandidates));
+      if (judged.ok) coordinateVerified = true;
+    }
+    if (!coordinateVerified) {
+      items = await search(value);
+      judged = judge(items);
+    }
+    const { ok, best, candidates } = judged;
     console.error(`[fillAddress] ${ph} "${value}" kandidat:`, JSON.stringify(candidates));
     if (!ok) {
       const reason = !best
@@ -117,13 +149,12 @@ export class LalamoveWeb {
           ? `Saran terbaik menunjuk daerah lain (${best.conflicts.join(', ')}), tidak diklik.`
           : 'Saran alamat yang muncul kurang cocok dengan alamat yang diminta, tidak diklik.';
       console.error(`[fillAddress] ${ph} ditolak: ${reason}`);
-      return { filled: false, picked: null, candidates, reason };
+      return { filled: false, picked: null, candidates, reason,
+        requestedCoordinates: coords, coordinateVerified, coordinateCandidates };
     }
     const target = items.find(x => x.text === best.suggestion);
     await page.locator('li').nth(target.index).click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(800);
-    // Bila daftar saran masih terbuka, pilihan belum terkunci: coba
-    // Enter, lalu cek lagi.
     const stillOpen = await page.evaluate(() =>
       [...document.querySelectorAll('li')].filter(e => /indonesia/i.test(e.innerText || '') && e.offsetParent).length > 3).catch(() => false);
     if (stillOpen) {
@@ -132,9 +163,11 @@ export class LalamoveWeb {
       await page.waitForTimeout(1200);
     }
     const picked = best.suggestion.slice(0, 160);
-    console.error(`[fillAddress] ${ph} "${value}" saran terpilih: ${picked}`);
+    console.error(`[fillAddress] ${ph} "${value}" saran terpilih: ${picked}`,
+      coords ? `koordinat diminta ${coordinateQuery(coords)} terverifikasi=${coordinateVerified}` : '');
     await page.waitForTimeout(1800);
-    return { filled: true, picked, candidates, reason: null };
+    return { filled: true, picked, candidates, reason: null,
+      requestedCoordinates: coords, coordinateVerified, coordinateCandidates };
   }
   // Pilih metode pembayaran di halaman order. QRIS: cari opsi berlabel QRIS
   // (kadang di dalam menu metode pembayaran/e-wallet), klik, dan laporkan
@@ -306,14 +339,31 @@ export class LalamoveWeb {
     await page.getByText('Top up', { exact: true }).last()
       .click({ timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(7000);
-    // Halaman pembayaran: pilih QRIS bila ditampilkan sebagai opsi.
-    for (const l of ['QRIS', 'QR Code']) {
-      if (await this.clickExactText(page, l)) { await page.waitForTimeout(4000); break; }
+    // Modal pembayaran adalah iframe gateway (hpay-...lalamove.com);
+    // baris QRIS ada di dalam frame itu, bukan di dokumen utama.
+    const payFrame = page.frames().find(f => /hpay/i.test(f.url()));
+    const scopes = payFrame ? [payFrame, page] : [page];
+    for (const scope of scopes) {
+      let clicked = false;
+      for (const l of ['QRIS', 'QR Code']) {
+        const row = scope.getByText(l, { exact: true }).first();
+        if (await row.count().catch(() => 0)) {
+          await row.click({ timeout: 8000, force: true }).catch(() => {});
+          await page.waitForTimeout(7000);
+          clicked = true;
+          break;
+        }
+      }
+      if (clicked) break;
     }
     const qr = await this.captureQris();
+    const frameText = payFrame
+      ? await payFrame.evaluate(() => document.body?.innerText || '').catch(() => '')
+      : '';
     const t = await this.text(12000);
     return { stage: 'awaiting_payment', amount, balanceBefore, qrisAvailable,
-      qrScreenshot: qr.qrScreenshot, url: page.url(), excerpt: t.slice(-2000) };
+      qrScreenshot: qr.qrScreenshot, url: page.url(),
+      excerpt: (frameText + '\n' + t).slice(-2000) };
   }
   // Setelah order QRIS dikirim, halaman biasanya menampilkan kode QR untuk
   // dipindai. Simpan screenshot-nya dan ambil teks nominal/batas waktunya.
@@ -387,15 +437,17 @@ export class LalamoveWeb {
   // "Lokasi tengah perhentian" dan kolom "Lokasi pengantaran" baru
   // muncul). Tanpa dropoffs, dropoffAddress+recipientName/Phone lama
   // tetap jalan sebagai satu tujuan.
-  async placeOrder({ pickupAddress, dropoffAddress, dropoffs, confirm = false, paymentMethod = 'cash',
+  async placeOrder({ pickupAddress, pickupCoordinates, dropoffAddress, dropoffCoordinates, dropoffs,
+    confirm = false, paymentMethod = 'cash', allowUnverifiedCoordinates = false,
     senderName, senderPhone, recipientName, recipientPhone, driverNote }) {
     const stops = (Array.isArray(dropoffs) && dropoffs.length)
       ? dropoffs
-      : [{ address: dropoffAddress, name: recipientName, phone: recipientPhone }];
+      : [{ address: dropoffAddress, coordinates: dropoffCoordinates,
+           name: recipientName, phone: recipientPhone }];
     console.error('[placeOrder] goto, tujuan:', stops.length);
     const page = await this.goto();
     console.error('[placeOrder] isi jemput');
-    const a = await this.fillAddress(['pick', 'jemput', 'dari', 'from'], pickupAddress);
+    const a = await this.fillAddress(['pick', 'jemput', 'dari', 'from'], pickupAddress, pickupCoordinates);
     console.error('[placeOrder] kontak pengirim', a.filled);
     const senderContact = a.filled
       ? await this.fillStopContact({ name: senderName, phone: senderPhone })
@@ -404,7 +456,7 @@ export class LalamoveWeb {
     for (let i = 0; i < stops.length; i++) {
       const stop = stops[i];
       console.error(`[placeOrder] isi antar ${i + 1}/${stops.length}`, stop.address);
-      const filled = await this.fillAddress(['drop', 'antar', 'tujuan', 'to', 'destination'], stop.address);
+      const filled = await this.fillAddress(['drop', 'antar', 'tujuan', 'to', 'destination'], stop.address, stop.coordinates);
       const contact = filled.filled
         ? await this.fillStopContact({ name: stop.name, phone: stop.phone })
         : { filled: false, reason: 'Titik antar belum terisi.' };
@@ -482,7 +534,7 @@ export class LalamoveWeb {
     console.error('[placeOrder] ulasan:', /Ulasan Pesanan/.test(review), (review.match(/Total\s*\n?(Rp[\d.]+)/) || [])[1] || '');
     // Cek silang ulasan: nama daerah yang muncul di halaman tetapi tidak
     // ada di alamat jemput/antar yang diminta berarti titik yang terkunci
-    // bukan titik yang diminta (alamat tersimpan kota lain).
+    // bukan titik yang diminta (kasus Kosambi, Tangerang 16 Des 2026).
     const conflicts = placeConflicts(review, [pickupAddress, ...stops.map(s => s.address)]);
     const detail = {
       total: payment.total ?? this.parseRupiah((review.match(/Total\s*\n?(Rp[\d.]+)/) || [])[1]),
@@ -496,13 +548,21 @@ export class LalamoveWeb {
     // atau kontak/catatan yang diminta gagal terisi.
     const badStop = dropoffResults.find(r =>
       (r.requested?.name || r.requested?.phone) && !r.contact?.filled);
-    const contactProblem = (senderName || senderPhone) && !senderContact.filled
+    const unverifiedCoord = allowUnverifiedCoordinates ? [] : [
+      ...(pickupCoordinates && !a.coordinateVerified ? ['jemput'] : []),
+      ...dropoffResults.filter(r => r.requested?.coordinates && !r.coordinateVerified)
+        .map(r => `antar "${r.requested.address}"`),
+    ];
+    const coordinateProblem = unverifiedCoord.length
+      ? `Koordinat share location titik ${unverifiedCoord.join(', ')} belum terverifikasi: saran Lalamove dari pencarian koordinat tidak cocok dengan alamat yang diminta, jadi titik terkunci masih hasil pencarian alamat teks yang bisa melenceng. Tunjukkan draf + kandidat koordinatnya ke pengguna; hanya lanjut dengan allowUnverifiedCoordinates=true setelah pengguna menyetujui titik itu persis.`
+      : null;
+    const contactProblem = coordinateProblem || ((senderName || senderPhone) && !senderContact.filled
       ? `Kontak pengirim gagal terisi (${senderContact.reason || 'tidak diketahui'}), order tidak dikirim.`
       : badStop
         ? `Kontak penerima tujuan "${badStop.requested.address}" gagal terisi (${badStop.contact.reason || 'tidak diketahui'}), order tidak dikirim.`
         : driverNote && !note.filled
           ? `Catatan driver gagal terisi (${note.reason || 'tidak diketahui'}), order tidak dikirim.`
-          : null;
+          : null);
     if (!a.filled || !allDropoffsFilled || conflicts.length || !payment.selected || payment.needsTopup || contactProblem) {
       return {
         stage: 'blocked', ...detail, payment, url: page.url(),

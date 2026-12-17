@@ -62,7 +62,11 @@ langsung balik ke chat.
 - 📝 **Catatan driver** — misalnya *"Sparepart mesin, hati-hati"*
 - 🛡️ **Pengaman titik** — saran alamat yang menunjuk daerah lain yang tidak diminta
   ditolak dan tidak diklik; ulasan pesanan dicek silang sebelum `confirm=true`.
-  Lebih baik draf berhenti daripada order terkirim salah titik
+  Kalau ada koordinat *share location* (`pickupCoordinates` /
+  `dropoffCoordinates`), koordinat persis itu yang jadi patokan pencarian
+  titiknya, dan order diblokir bila titiknya belum terverifikasi dari
+  koordinat tersebut. Lebih baik draf berhenti daripada order terkirim
+  salah titik
 - 💸 **Tunai di pengirim atau QRIS** — metode dipilih dan diverifikasi di
   halaman ulasan; saldo Dompet yang kurang memblokir pengiriman, order tidak
   akan terkirim dengan metode bayar yang salah

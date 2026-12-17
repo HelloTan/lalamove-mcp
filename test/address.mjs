@@ -1,7 +1,7 @@
 // Tes pemilihan saran alamat: jemput PT Contoh Jaya (Cibinong, Bogor)
 // sempat terkunci ke alamat tersimpan bernama mirip di kota lain.
 import assert from 'node:assert';
-import { pickSuggestion, placeConflicts } from '../src/address.js';
+import { pickSuggestion, placeConflicts, parseCoordinates, coordinateQuery, haversineMeters } from '../src/address.js';
 
 const pickup = 'PT. CONTOH JAYA, Jl. Kenanga Raya No. 9, Sukamaju, Cibinong, Kabupaten Bogor, Jawa Barat 16911, Indonesia';
 const salahKota = 'Jaya Bersama\nJalan Cempaka 18, Sukamaju, Cikupa, Tangerang, Banten, Indonesia';
