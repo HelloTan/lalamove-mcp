@@ -84,3 +84,37 @@ export function placeConflicts(text, queries) {
   const norm = ` ${normalize(addressLines)} `;
   return KNOWN_PLACES.filter(p => !qTokens.has(p) && norm.includes(` ${p} `));
 }
+
+// Koordinat persis dari share location (mis. WhatsApp) adalah patokan
+// titik, bukan alamat teksnya: alamat hasil geocode bisa melenceng jauh
+// dari pin yang dikirim pengguna (keluhan 17 Des 2026). Terima bentuk
+// { lat, lng }, "lat,lng", atau URL maps dengan q=lat,lng.
+export function parseCoordinates(input) {
+  if (!input) return null;
+  let lat, lng;
+  if (typeof input === 'object') {
+    lat = Number(input.lat); lng = Number(input.lng);
+  } else {
+    const m = String(input).match(/(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+    if (!m) return null;
+    lat = Number(m[1]); lng = Number(m[2]);
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+export function coordinateQuery(coords) {
+  const c = parseCoordinates(coords);
+  return c ? `${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}` : null;
+}
+
+export function haversineMeters(a, b) {
+  const p1 = parseCoordinates(a), p2 = parseCoordinates(b);
+  if (!p1 || !p2) return null;
+  const rad = (d) => d * Math.PI / 180;
+  const dLat = rad(p2.lat - p1.lat), dLng = rad(p2.lng - p1.lng);
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos(rad(p1.lat)) * Math.cos(rad(p2.lat)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(6371000 * 2 * Math.asin(Math.sqrt(h)));
+}
